@@ -96,22 +96,34 @@ async function detectOverflow(page: import('playwright').Page): Promise<Overflow
       return parts.join(' > ');
     }
 
-    const candidates: Array<{ selector: string; rightPx: number }> = [];
+    const candidates: Array<{ element: Element; rightPx: number; depth: number }> = [];
     for (const element of Array.from(document.querySelectorAll('*')).slice(0, 5000)) {
       const style = getComputedStyle(element);
       if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
         continue;
       }
       const rect = element.getBoundingClientRect();
-      if (rect.width > 0 && rect.left < width && rect.right > width + 2) {
-        candidates.push({
-          selector: selectorFor(element),
-          rightPx: Math.round(rect.right - width)
-        });
+      if (!rect.width || rect.left >= width || rect.right <= width + 2) continue;
+
+      let right = rect.right;
+      let depth = 0;
+      // Out-of-flow elements can escape clips between themselves and their containing block.
+      let ancestor = (style.position === 'absolute' || style.position === 'fixed') && element instanceof HTMLElement
+        ? element.offsetParent : element.parentElement;
+      while (ancestor && ancestor !== doc && ancestor !== document.body) {
+        depth++;
+        if (getComputedStyle(ancestor).overflowX !== 'visible') {
+          right = Math.min(right, ancestor.getBoundingClientRect().right);
+        }
+        ancestor = ancestor.parentElement;
       }
+      if (right > width + 2) candidates.push({ element, rightPx: Math.round(right - width), depth });
     }
-    candidates.sort((a, b) => b.rightPx - a.rightPx);
-    return { overflowPx, candidates: candidates.slice(0, 5) };
+    // When nested boxes share an edge, show the more specific candidate first.
+    candidates.sort((a, b) => b.rightPx - a.rightPx || b.depth - a.depth);
+    return { overflowPx, candidates: candidates.slice(0, 5).map(({ element, rightPx }) => ({
+      selector: selectorFor(element), rightPx
+    })) };
   });
 }
 

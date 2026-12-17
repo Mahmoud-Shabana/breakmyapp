@@ -18,16 +18,17 @@ test('rejects unsupported target protocols before launching a browser', async ()
 test('detects real overflow and page errors in Chromium', {
   skip: process.env.BREAKMYAPP_BROWSER_TESTS !== '1'
 }, async () => {
+  const carousel = '<div style="overflow-x:auto"><div id="slide" style="width:1600px;height:20px">Slide</div></div>';
   const html = '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<style>body{margin:0}.box{width:1000px;height:200px;background:tomato}</style><link rel="stylesheet" href="/missing.css"></head>' +
-    '<body><button></button><a href="/child">Child page</a><a href="/logout">Do not crawl logout</a><div class="box"></div><img src="/missing.png" alt="Missing fixture"><script>setTimeout(()=>{throw new Error("fixture crash")},20)</script></body></html>';
+    '<body><button></button><a href="/child">Child page</a><a href="/logout">Do not crawl logout</a>' + carousel + '<div id="wrapper" style="width:max-content"><div class="box" id="wide"></div></div><img src="/missing.png" alt="Missing fixture"><script>setTimeout(()=>{throw new Error("fixture crash")},20)</script></body></html>';
   let sawExplicitQuery = false;
   const server = createServer((req, res) => {
     if (req.url === '/?preview=true') sawExplicitQuery = true;
     if (req.url === '/child') {
       res.writeHead(200, { 'content-type': 'text/html' });
       res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>' +
-        '<body><h1>Child</h1><script>throw new Error("child fixture")</script></body></html>');
+        '<body><h1>Child</h1>' + carousel + '<script>throw new Error("child fixture")</script></body></html>');
       return;
     }
     if (req.url === '/missing.png' || req.url === '/missing.css') {
@@ -60,7 +61,12 @@ test('detects real overflow and page errors in Chromium', {
     const overflow = report.findings.find(f => f.ruleId === 'layout.horizontal-overflow');
     assert.ok(overflow);
     assert.equal(overflow.confidence, 'needs-review');
-    assert.ok(overflow.evidence?.candidates?.length);
+    assert.equal(overflow.selector, '#wide');
+    assert.deepEqual(overflow.evidence?.candidates, [
+      { selector: '#wide', overflowPx: 625 },
+      { selector: '#wrapper', overflowPx: 625 }
+    ]);
+    assert.ok(!report.findings.some(f => f.pageUrl?.endsWith('/child') && f.ruleId === 'layout.horizontal-overflow'));
     assert.equal(report.pagesScanned?.length, 2);
     assert.ok(report.pagesScanned?.[1].endsWith('/child'));
     assert.ok(!report.pagesScanned?.some(p => p.endsWith('/logout')));
